@@ -292,7 +292,7 @@ var DR = (function () {
   function holidayOf(d, cfg) { return (cfg.holidays || []).find(function (h) { return inRange(d, h.from, h.to); }) || null; }
   function seasonOf(d, cfg) { return (cfg.seasons || []).find(function (s) { return inRange(d, s.from, s.to); }) || null; }
 
-  // Mon/Wed: Udemy course, Tue/Thu: HSK 2 books, Friday: no Chinese, weekend: review of the week's words and grammar.
+  // Default: Mon/Wed Udemy, Tue/Thu HSK 2 books, no Chinese on Friday, weekend review. cfg.chineseWeek overrides the weekly pattern.
   function chineseFor(d, day, cfg) {
     var start = cfg.alternationStart || '2026-10-19', w = dow(d);
     if (d < start) return { type: 'revision', override: false };
@@ -301,6 +301,14 @@ var DR = (function () {
     if (ex && d >= ex.prepFrom && d <= ex.date) {
       if (d === ex.date) return { type: 'exam', override: false };
       if (w !== 5) return { type: 'prep', override: false };
+    }
+    // Chinese week (cfg.chineseWeek): from `from`, Chinese runs only on the weekdays in `days` (1 = Mon … 0 = Sun), each 'udemy' or 'hsk'.
+    var cw = cfg.chineseWeek;
+    if (cw && d >= cw.from) {
+      var t = (cw.days || {})[w];
+      if (!t) return { type: 'none', override: false };
+      if (day && day.chineseOverride && (day.chineseType === 'hsk' || day.chineseType === 'udemy')) return { type: day.chineseType, override: true };
+      return { type: t, override: false };
     }
     if (w === 5) return { type: 'none', override: false };
     // Chinese pause (cfg.chinesePause): the Chinese slot goes to the design-lane Udemy course instead.
@@ -332,6 +340,13 @@ var DR = (function () {
     }
     return c ? { name: c.name, c: c } : { name: 'Engine lane', c: null };
   }
+  // The alternation course that is not on today's engine slot (for a second engine block), or null.
+  function otherEngine(d, progress, cfg) {
+    var alt = cfg.engineAlternation, cur = engineFor(d, progress, cfg).c;
+    if (!alt || d < alt.from || !alt.courses || d >= (cfg.finalProjectFrom || '2027-02-01')) return null;
+    var id = alt.courses.find(function (x) { return !cur || x !== cur.id; }), x = progress[id];
+    return x && x.status !== 'parked' && (x.current || 0) < (x.total || 0) && x !== cur ? x : null;
+  }
   // 20:45–21:30 on Mon–Thu: Design Lab Monday, the one free evening Tuesday, optional design catch-up Wednesday, IxDF Thursday.
   function eveningSlot(d, cfg) {
     var w = dow(d);
@@ -361,7 +376,7 @@ var DR = (function () {
     o = o || {};
     // fixed: set by the outside world (work, class, train, bedtime), so a block running late stops there.
     // opt: optional, gives XP when done but never counts against the day.
-    var b = { id: id, start: s, end: o.endLabel != null ? o.endLabel : e, noEnd: o.endLabel === '', s: hm(s), e: hm(e), title: title, sub: o.sub || '', cat: o.cat || null, tick: !!o.cat, min: !!o.min, flat: o.flat || 0, detail: o.detail || '', link: o.link || null, fixed: !!o.fixed, opt: !!o.opt };
+    var b = { id: id, start: s, end: o.endLabel != null ? o.endLabel : e, noEnd: o.endLabel === '', s: hm(s), e: hm(e), title: title, sub: o.sub || '', cat: o.cat || null, tick: !!o.cat, min: !!o.min, flat: o.flat || 0, detail: o.detail || '', link: o.link || null, fixed: !!o.fixed, opt: !!o.opt, cid: o.cid || null };
     b.lane = !!b.cat && LANE_CATS.indexOf(b.cat) >= 0;
     b.xp = b.tick ? (b.flat || Math.floor((b.e - b.s) / 5)) : 0;
     return b;
@@ -399,8 +414,8 @@ var DR = (function () {
     };
     var engDetail = (eng.c ? 'Hands-on, at the desk. ' + oneLine : oneLine) + behind(eng.c);
     var chNext = chineseFor(addDays(d, 1), null, cfg).type;
-    var chTomorrow = { udemy: 'Tomorrow is a Udemy day.', hsk: 'Tomorrow is a book day.', none: 'No Chinese tomorrow (Friday).', review: 'Tomorrow is the weekend review.', prep: 'Tomorrow is exam prep too.', pause: 'Tomorrow is a Udemy slot too.', exam: 'Tomorrow is the exam.' }[chNext] || '';
-    var chDetail = ch.type === 'hsk' ? 'Textbook first, then the workbook: one lesson every two book days. ' + chTomorrow
+    var chTomorrow = { udemy: 'Tomorrow is a Udemy day.', hsk: 'Tomorrow is a book day.', none: 'No Chinese tomorrow.', review: 'Tomorrow is the weekend review.', prep: 'Tomorrow is exam prep too.', pause: 'Tomorrow is a Udemy slot too.', exam: 'Tomorrow is the exam.' }[chNext] || '';
+    var chDetail = ch.type === 'hsk' ? 'Textbook first, then the workbook: ' + (cfg.chineseWeek && d >= cfg.chineseWeek.from ? 'one lesson per book day, one book day a week. ' : 'one lesson every two book days. ') + chTomorrow
       : ch.type === 'udemy' ? 'Pick up at your next lecture in the course player; this session runs until 07:30. ' + chTomorrow
       : ch.type === 'review' ? "Go back over the new words and grammar from this week's Udemy lectures and HSK 2 lessons."
       : 'Go back over HSK 1 and 2 vocabulary and grammar.';
@@ -417,13 +432,23 @@ var DR = (function () {
     var sleep = B('22:00', '23:59', 'sleep', 'Sleep', { endLabel: '', fixed: true });
     reading.fixed = true;
     var buffer = function (s, e, id) { return B(s, e, id, 'Buffer', { sub: 'Stretch, water, then open the next lesson' }); };
+    // Weekend morning: Chinese and its buffer, or a slow morning when the week has no weekend Chinese.
+    var weekendChinese = function () {
+      return ch.type === 'none' ? [B('10:45', '11:50', 'slow', 'Slow morning', { sub: 'No Chinese at the weekend' })] : [chinese('10:45', '11:35'), buffer('11:35', '11:50', 'break1')];
+    };
     var kind, blocks, evening = null;
 
     if (w >= 1 && w <= 5) {
       var engine = function (s, e) { return B(s, e, 'engine', eng.c || eng.name !== 'Engine lane' ? 'Engine lane · ' + eng.name : 'Engine lane', { cat: 'engine', sub: engSub, detail: engDetail, link: courseLink(eng.c) }); };
       // Mon–Thu: Chinese gets the room it needs (about 07:30, earlier means more engine time), then the full 90-minute engine lane.
       // Friday has no Chinese, so it carries the week's long design-lane (or IxDF) block instead.
-      var studies = ch.type === 'none' ? [
+      // Mon–Thu without Chinese (cfg.chineseWeek): two engine blocks, today's alternation course and then the other one.
+      var eng2 = otherEngine(d, progress, cfg) || eng.c;
+      var studies = ch.type === 'none' && w !== 5 ? [
+          engine('05:55', '07:25'),
+          buffer('07:25', '07:40', 'break1'),
+          B('07:40', '09:15', 'engine2', 'Engine lane · ' + (eng2 ? eng2.name : eng.name), { cat: 'engine', cid: eng2 && eng2.id, sub: eng2 ? courseSub(eng2) : engSub, detail: (eng2 ? 'Hands-on, at the desk. ' : '') + oneLine + behind(eng2), link: courseLink(eng2) })
+        ] : ch.type === 'none' ? [
           engine('05:55', '07:25'),
           buffer('07:25', '07:40', 'break1'),
           des ? B('07:40', '09:15', 'design', 'Design lane · ' + des.name, { cat: 'design', sub: courseSub(des), detail: designDetail, link: courseLink(des) })
@@ -452,8 +477,7 @@ var DR = (function () {
         blocks = morning.concat([
           B('09:30', '13:00', 'lqa1', 'LQA work', { fixed: true }),
           B('13:00', '13:30', 'lunch', 'Lunch', { fixed: true }),
-          B('13:30', '18:00', 'lqa2', 'LQA work', { fixed: true }),
-          B('18:00', '18:30', 'walk', 'Walk outside', { cat: 'health', sub: 'No screens', detail: 'It marks the end of work at home.' })
+          B('13:30', '18:00', 'lqa2', 'LQA work', { fixed: true })
         ]);
         if (w === 5) {
           blocks.push(B('18:30', '21:30', 'gamenight', 'Game night with friends', { fixed: true, detail: "If it runs past 22:00, skip tomorrow's first block, never the sleep." }));
@@ -479,9 +503,8 @@ var DR = (function () {
       var designSession = des ? { detail: 'Exercises from ' + des.name + ", then write this week's Design Lab note." + behind(des), link: courseLink(des) }
         : { detail: "IxDF exercises, then write this week's Design Lab note.", link: courseLink(ix) };
       blocks = [
-        B('10:30', '10:45', 'wake', 'Wake up, breakfast'),
-        chinese('10:45', '11:35'),
-        buffer('11:35', '11:50', 'break1'),
+        B('10:30', '10:45', 'wake', 'Wake up, breakfast')
+      ].concat(weekendChinese(), [
         B('11:50', '13:00', 'gigcrawler', 'Gigcrawler', { cat: 'gigcrawler', detail: 'Weekend Gigcrawler block, before the workout.' }),
         B('13:00', '14:00', 'workout', 'Workout', { cat: 'health' }),
         B('14:00', '14:45', 'lunch', 'Shower, lunch'),
@@ -493,13 +516,12 @@ var DR = (function () {
         des ? B('20:45', '21:30', 'free', 'Free, or a catch-up if needed', { cat: 'design', opt: true, sub: 'Rest is the default. Tick only if you used it for ' + des.name, link: courseLink(des) })
             : B('20:45', '21:30', 'free', 'Free, or a catch-up if needed', { cat: 'ixdf', opt: true, sub: 'Rest is the default. Tick only if you used it for IxDF', link: courseLink(ix) }),
         reading, sleep
-      ];
+      ]);
     } else {
       kind = 'sunday';
       blocks = [
-        B('10:30', '10:45', 'wake', 'Wake up, breakfast'),
-        chinese('10:45', '11:35'),
-        buffer('11:35', '11:50', 'break1'),
+        B('10:30', '10:45', 'wake', 'Wake up, breakfast')
+      ].concat(weekendChinese(), [
         B('11:50', '13:00', 'spare', 'Spare slot', { cat: 'spare', sub: 'Whatever slipped this week', detail: 'If the Gigcrawler team needs more time, it can take this slot.' }),
         B('13:00', '14:00', 'workout', 'Workout', { cat: 'health' }),
         B('14:00', '15:00', 'lunch', 'Shower, lunch'),
@@ -507,7 +529,7 @@ var DR = (function () {
         B('17:00', '17:30', 'review', 'Weekly review', { cat: 'review', detail: "Log the lectures done in each lane, then place next week's free evenings around the DBGA calendar. On the month's last Sunday, compare actual and planned lectures and slide dates if needed." }),
         B('17:30', '21:30', 'off', 'Off'),
         reading, sleep
-      ];
+      ]);
     }
     blocks = applyAdjust(blocks, day && day.adjust);
     // Sick day: everything from offFrom on is called off (not tickable, not counted); sleep stays.
@@ -595,7 +617,7 @@ var DR = (function () {
     var tol = Math.max(1, tot * 0.03);
     return { state: cur < expected - tol ? 'behind' : cur > expected + 2 * tol ? 'ahead' : 'on track', expected: expected };
   }
-  return { hhmm: hhmm, parse: parse, fmt: fmt, addDays: addDays, diffDays: diffDays, dow: dow, mondayOf: mondayOf, romeNow: romeNow, buildDay: buildDay, dayStats: dayStats, levelFor: levelFor, streak: streak, pace: pace, laneCurrent: laneCurrent, engineFor: engineFor, laneCourses: laneCourses, isClassDay: isClassDay, LANE_CATS: LANE_CATS };
+  return { hhmm: hhmm, parse: parse, fmt: fmt, addDays: addDays, diffDays: diffDays, dow: dow, mondayOf: mondayOf, romeNow: romeNow, buildDay: buildDay, dayStats: dayStats, levelFor: levelFor, streak: streak, pace: pace, laneCurrent: laneCurrent, engineFor: engineFor, otherEngine: otherEngine, laneCourses: laneCourses, isClassDay: isClassDay, LANE_CATS: LANE_CATS };
 })();
 </script>
 <script id="dr-sync">
@@ -1049,9 +1071,11 @@ var DRSync = (function () {
       return function () { alive = false; unsubs.forEach(function (u) { u(); }); };
     }, []);
 
+    // Progress reset (cfg.progressFrom): day files before that date stay in the repo but no longer count for XP, streak or the week view.
+    var dayOf = function (d) { return cfg && cfg.progressFrom && d < cfg.progressFrom ? null : days[d] || null; };
     var plans = useMemo(function () {
       var o = {}; if (!cfg) return o;
-      Object.keys(days).forEach(function (d) { o[d] = L.buildDay(d, cfg, progress, days[d]); });
+      Object.keys(days).forEach(function (d) { if (dayOf(d)) o[d] = L.buildDay(d, cfg, progress, days[d]); });
       return o;
     }, [cfg, progress, days]);
     var stats = useMemo(function () {
@@ -1074,7 +1098,7 @@ var DRSync = (function () {
         <div class="panel loading"><h2>Loading your run</h2><p class="empty">Today's blocks, your ticks, XP and the quest log sync from your GitHub repo. Once it loads, tap a block's square when you finish it.</p><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></div></div>`;
     }
 
-    var day = days[sel] || null;
+    var day = dayOf(sel);
     var plan = L.buildDay(sel, cfg, progress, day);
     var st = L.dayStats(plan, day);
     var isToday = sel === now.date;
@@ -1082,7 +1106,7 @@ var DRSync = (function () {
     var badDay = !!(day && day.badDay);
 
     function saveDay(d, patch, delay) {
-      var prev = days[d] || { date: d, ticked: [] };
+      var prev = dayOf(d) || { date: d, ticked: [] };
       var next = Object.assign({}, prev, patch, { date: d });
       var p = L.buildDay(d, cfg, progress, next), s = L.dayStats(p, next);
       next.xp = s.xp; next.minimum = s.minimum; next.template = p.kind;
@@ -1221,7 +1245,7 @@ var DRSync = (function () {
       <nav class="week" aria-label="Week">
         <button class="weekarrow" aria-label="Previous week" onClick=${function () { go(L.addDays(sel, -7)); }}><${Arrow} left/></button>
         ${week.map(function (d) {
-          var p = L.buildDay(d, cfg, progress, days[d]), s = L.dayStats(p, days[d]);
+          var p = L.buildDay(d, cfg, progress, dayOf(d)), s = L.dayStats(p, dayOf(d));
           return html`<button key=${d} class=${'wday' + (d === now.date ? ' is-today' : '')} aria-current=${d === sel ? 'date' : undefined} aria-label=${short(d) + ': ' + s.done + ' of ' + s.tickable + ' blocks done' + (p.cls ? ', DBGA class' : '')} onClick=${function () { go(d); }}>
             <span class="wl">${fd(d, { weekday: 'short' }).slice(0, 2)}</span>
             <span class="wr"><${Ring} ratio=${s.ratio}/><span class="wn num">${Number(d.slice(8))}</span></span>
@@ -1288,7 +1312,7 @@ var DRSync = (function () {
           <section class="panel" aria-label="Chinese today">
             <div class="panel-head"><h2>Chinese today</h2>${plan.chinese.override && html`<button class="linkbtn" onClick=${function () { saveDay(sel, { chineseOverride: false }); }}>Back to schedule</button>`}</div>
             ${plan.chinese.type === 'revision' ? html`<p class="empty" style="margin:0">Revision week. From Mon 19 Oct: Udemy on Mon and Wed, HSK 2 books on Tue and Thu.</p>`
-              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">No Chinese on Fridays. The engine lane starts at 05:55 instead.</p>`
+              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">${cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'No Chinese today: it runs Monday to Wednesday.' + (plan.kind === 'regular' || plan.kind === 'friday' || plan.kind === 'class' ? ' The engine lane starts at 05:55 instead.' : '') : 'No Chinese on Fridays. The engine lane starts at 05:55 instead.'}</p>`
               : plan.chinese.type === 'pause' ? html`<p class="empty" style="margin:0">Chinese is paused until ${dm(L.addDays(cfg.chinesePause.to, 1))}. The Chinese slot goes to the Udemy design course; the regular schedule is back then.</p>`
               : plan.chinese.type === 'review' ? html`<p class="empty" style="margin:0">Weekend review: go back over this week's new words and grammar.</p>`
               : plan.chinese.type === 'prep' ? html`<p class="empty" style="margin:0">${cfg.chineseExam.label} prep until ${dm(cfg.chineseExam.date)}. The Udemy course and the HSK 2 books are paused and pick up again after the exam.</p>`
@@ -1298,7 +1322,7 @@ var DRSync = (function () {
                 <button aria-pressed=${plan.chinese.type === 'hsk' ? 'true' : 'false'} onClick=${function () { saveDay(sel, { chineseOverride: true, chineseType: 'hsk' }); }}>HSK 2 books</button>
                 <button aria-pressed=${plan.chinese.type === 'udemy' ? 'true' : 'false'} onClick=${function () { saveDay(sel, { chineseOverride: true, chineseType: 'udemy' }); }}>Udemy</button>
               </div>
-              <span class="empty" style="font-size:13px">${plan.chinese.override ? 'Changed for this day' : 'Udemy Mon and Wed, books Tue and Thu'}</span>
+              <span class="empty" style="font-size:13px">${plan.chinese.override ? 'Changed for this day' : (cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'Udemy Mon and Wed, books Tue' : 'Udemy Mon and Wed, books Tue and Thu')}</span>
             </div>`}
           </section>
 
