@@ -307,7 +307,7 @@ var DR = (function () {
     if (cw && d >= cw.from) {
       var t = (cw.days || {})[w];
       if (!t) return { type: 'none', override: false };
-      if (day && day.chineseOverride && (day.chineseType === 'hsk' || day.chineseType === 'udemy')) return { type: day.chineseType, override: true };
+      if (day && day.chineseOverride && (day.chineseType === 'hsk' || day.chineseType === 'udemy' || day.chineseType === 'grammar')) return { type: day.chineseType, override: true };
       return { type: t, override: false };
     }
     if (w === 5) return { type: 'none', override: false };
@@ -387,12 +387,13 @@ var DR = (function () {
     var w = dow(d), cls = isClassDay(d, cfg), hol = holidayOf(d, cfg), season = seasonOf(d, cfg);
     var ch = chineseFor(d, day, cfg), eng = engineFor(d, progress, cfg), des = laneCurrent(progress, 'design');
     var ix = progress.ixdf, hsk = progress.hsk2, udemy = progress['chinese-udemy'];
-    var chTitle = ch.type === 'hsk' ? 'Chinese · HSK 2 books' : ch.type === 'udemy' ? 'Chinese · Udemy course'
+    var chTitle = ch.type === 'hsk' ? 'Chinese · HSK 2 books' : ch.type === 'udemy' ? 'Chinese · Udemy course' : ch.type === 'grammar' ? 'Chinese · Study grammar'
       : ch.type === 'review' ? 'Chinese · weekly review' : ch.type === 'prep' ? 'Chinese · ' + cfg.chineseExam.label + ' prep'
       : ch.type === 'exam' ? cfg.chineseExam.label : ch.type === 'pause' ? 'Udemy slot · ' + (des ? des.name : 'IxDF') : 'Chinese · revision week';
     var chSub = ch.type === 'hsk' ? 'Textbook + workbook' + (hsk ? ' · ' + courseSub(hsk) : '')
       : ch.type === 'udemy' ? 'From Zero to Chinese Hero' + (udemy ? ' · ' + courseSub(udemy) : '')
       : ch.type === 'review' ? "This week's new words and grammar"
+      : ch.type === 'grammar' ? "Grammar from this week's lectures and lessons"
       : ch.type === 'prep' ? 'Exam on ' + dm(cfg.chineseExam.date) + ' · ' + diffDays(d, cfg.chineseExam.date) + (diffDays(d, cfg.chineseExam.date) === 1 ? ' day' : ' days') + ' to go'
       : ch.type === 'exam' ? 'Exam day: check the time and place, bring your ID'
       : ch.type === 'pause' ? 'Chinese is paused until ' + dm(addDays(cfg.chinesePause.to, 1)) + (des ? ' · ' + courseSub(des) : '')
@@ -414,10 +415,11 @@ var DR = (function () {
     };
     var engDetail = (eng.c ? 'Hands-on, at the desk. ' + oneLine : oneLine) + behind(eng.c);
     var chNext = chineseFor(addDays(d, 1), null, cfg).type;
-    var chTomorrow = { udemy: 'Tomorrow is a Udemy day.', hsk: 'Tomorrow is a book day.', none: 'No Chinese tomorrow.', review: 'Tomorrow is the weekend review.', prep: 'Tomorrow is exam prep too.', pause: 'Tomorrow is a Udemy slot too.', exam: 'Tomorrow is the exam.' }[chNext] || '';
+    var chTomorrow = { udemy: 'Tomorrow is a Udemy day.', hsk: 'Tomorrow is a book day.', grammar: 'Tomorrow is a grammar day.', none: 'No Chinese tomorrow.', review: 'Tomorrow is the weekend review.', prep: 'Tomorrow is exam prep too.', pause: 'Tomorrow is a Udemy slot too.', exam: 'Tomorrow is the exam.' }[chNext] || '';
     var chDetail = ch.type === 'hsk' ? 'Textbook first, then the workbook: ' + (cfg.chineseWeek && d >= cfg.chineseWeek.from ? 'one lesson per book day, one book day a week. ' : 'one lesson every two book days. ') + chTomorrow
       : ch.type === 'udemy' ? 'Pick up at your next lecture in the course player; this session runs until 07:30. ' + chTomorrow
       : ch.type === 'review' ? "Go back over the new words and grammar from this week's Udemy lectures and HSK 2 lessons."
+      : ch.type === 'grammar' ? "Pick the grammar points from this week's Udemy lectures and HSK 2 lesson, reread the explanations, then write your own example sentences for each. " + chTomorrow
       : 'Go back over HSK 1 and 2 vocabulary and grammar.';
     if (ch.type === 'prep') chDetail = 'Go over HSK 1 vocabulary and grammar, then listening and reading practice; do a timed mock test once or twice before the day. The Udemy course and the HSK 2 books are paused until after the exam. ' + chTomorrow;
     if (ch.type === 'pause') chDetail = 'Chinese is on pause this week, so this slot goes to the Udemy design course. Pick up at your next lecture in the course player.' + behind(des);
@@ -1312,7 +1314,7 @@ var DRSync = (function () {
           <section class="panel" aria-label="Chinese today">
             <div class="panel-head"><h2>Chinese today</h2>${plan.chinese.override && html`<button class="linkbtn" onClick=${function () { saveDay(sel, { chineseOverride: false }); }}>Back to schedule</button>`}</div>
             ${plan.chinese.type === 'revision' ? html`<p class="empty" style="margin:0">Revision week. From Mon 19 Oct: Udemy on Mon and Wed, HSK 2 books on Tue and Thu.</p>`
-              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">${cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'No Chinese today: it runs Monday to Wednesday.' + (plan.kind === 'regular' || plan.kind === 'friday' || plan.kind === 'class' ? ' The engine lane starts at 05:55 instead.' : '') : 'No Chinese on Fridays. The engine lane starts at 05:55 instead.'}</p>`
+              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">${cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'No Chinese today. The engine lane starts at 05:55 instead.' : 'No Chinese on Fridays. The engine lane starts at 05:55 instead.'}</p>`
               : plan.chinese.type === 'pause' ? html`<p class="empty" style="margin:0">Chinese is paused until ${dm(L.addDays(cfg.chinesePause.to, 1))}. The Chinese slot goes to the Udemy design course; the regular schedule is back then.</p>`
               : plan.chinese.type === 'review' ? html`<p class="empty" style="margin:0">Weekend review: go back over this week's new words and grammar.</p>`
               : plan.chinese.type === 'prep' ? html`<p class="empty" style="margin:0">${cfg.chineseExam.label} prep until ${dm(cfg.chineseExam.date)}. The Udemy course and the HSK 2 books are paused and pick up again after the exam.</p>`
@@ -1321,8 +1323,9 @@ var DRSync = (function () {
               <div class="seg" role="group" aria-label="Chinese session type">
                 <button aria-pressed=${plan.chinese.type === 'hsk' ? 'true' : 'false'} onClick=${function () { saveDay(sel, { chineseOverride: true, chineseType: 'hsk' }); }}>HSK 2 books</button>
                 <button aria-pressed=${plan.chinese.type === 'udemy' ? 'true' : 'false'} onClick=${function () { saveDay(sel, { chineseOverride: true, chineseType: 'udemy' }); }}>Udemy</button>
+                ${cfg.chineseWeek && sel >= cfg.chineseWeek.from && html`<button aria-pressed=${plan.chinese.type === 'grammar' ? 'true' : 'false'} onClick=${function () { saveDay(sel, { chineseOverride: true, chineseType: 'grammar' }); }}>Study grammar</button>`}
               </div>
-              <span class="empty" style="font-size:13px">${plan.chinese.override ? 'Changed for this day' : (cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'Udemy Mon and Wed, books Tue' : 'Udemy Mon and Wed, books Tue and Thu')}</span>
+              <span class="empty" style="font-size:13px">${plan.chinese.override ? 'Changed for this day' : (cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'Udemy Mon and Wed, books Tue, grammar Thu and weekends' : 'Udemy Mon and Wed, books Tue and Thu')}</span>
             </div>`}
           </section>
 
