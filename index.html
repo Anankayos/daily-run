@@ -147,6 +147,7 @@ h2 { font: 600 17px/1.2 var(--f-display); letter-spacing: .01em; }
 .golink:hover { background: var(--blue-soft); }
 .now-detail { font-size: 14px; color: var(--muted); margin: 0; }
 .chip { display: inline-flex; align-items: center; font: 600 10px/1 var(--f-body); letter-spacing: .08em; text-transform: uppercase; padding: 4px 6px; border-radius: 4px; white-space: nowrap; }
+.chip-play { background: var(--good-soft); color: var(--good); }
 .chip-now { background: var(--red); color: var(--red-ink); }
 .chip-next { background: var(--surface-2); color: var(--fg); }
 .chip-min { background: var(--warn-soft); color: var(--warn); }
@@ -376,7 +377,7 @@ var DR = (function () {
     o = o || {};
     // fixed: set by the outside world (work, class, train, bedtime), so a block running late stops there.
     // opt: optional, gives XP when done but never counts against the day.
-    var b = { id: id, start: s, end: o.endLabel != null ? o.endLabel : e, noEnd: o.endLabel === '', s: hm(s), e: hm(e), title: title, sub: o.sub || '', cat: o.cat || null, tick: !!o.cat, min: !!o.min, flat: o.flat || 0, detail: o.detail || '', link: o.link || null, fixed: !!o.fixed, opt: !!o.opt, cid: o.cid || null };
+    var b = { id: id, start: s, end: o.endLabel != null ? o.endLabel : e, noEnd: o.endLabel === '', s: hm(s), e: hm(e), title: title, sub: o.sub || '', cat: o.cat || null, tick: !!o.cat, min: !!o.min, flat: o.flat || 0, detail: o.detail || '', link: o.link || null, fixed: !!o.fixed, opt: !!o.opt, play: !!o.play, cid: o.cid || null };
     b.lane = !!b.cat && LANE_CATS.indexOf(b.cat) >= 0;
     b.xp = b.tick ? (b.flat || Math.floor((b.e - b.s) / 5)) : 0;
     return b;
@@ -417,7 +418,7 @@ var DR = (function () {
     var chNext = chineseFor(addDays(d, 1), null, cfg).type;
     var chTomorrow = { udemy: 'Tomorrow is a Udemy day.', hsk: 'Tomorrow is a book day.', grammar: 'Tomorrow is a grammar day.', none: 'No Chinese tomorrow.', review: 'Tomorrow is the weekend review.', prep: 'Tomorrow is exam prep too.', pause: 'Tomorrow is a Udemy slot too.', exam: 'Tomorrow is the exam.' }[chNext] || '';
     var chDetail = ch.type === 'hsk' ? 'Textbook first, then the workbook: ' + (cfg.chineseWeek && d >= cfg.chineseWeek.from ? 'one lesson per book day, one book day a week. ' : 'one lesson every two book days. ') + chTomorrow
-      : ch.type === 'udemy' ? 'Pick up at your next lecture in the course player; this session runs until 07:30. ' + chTomorrow
+      : ch.type === 'udemy' ? 'Pick up at your next lecture in the course player; this session runs until ' + (hol && hol.template === 'holiday' && !cls ? '10:50' : '07:30') + '. ' + chTomorrow
       : ch.type === 'review' ? "Go back over the new words and grammar from this week's Udemy lectures and HSK 2 lessons."
       : ch.type === 'grammar' ? "Pick the grammar points from this week's Udemy lectures and HSK 2 lesson, reread the explanations, then write your own example sentences for each. " + chTomorrow
       : 'Go back over HSK 1 and 2 vocabulary and grammar.';
@@ -440,7 +441,59 @@ var DR = (function () {
     };
     var kind, blocks, evening = null;
 
-    if (w >= 1 && w <= 5) {
+    if (hol && hol.template === 'holiday' && !cls) {
+      // Full holiday day (holidays[].template = 'holiday'): study in the morning, one afternoon block, play around it.
+      // hol.lateNights lists dates with a late night out: no fixed bedtime, reading moves to the afternoon, the next day starts late.
+      kind = 'holiday';
+      var lates = hol.lateNights || [], late = lates.indexOf(d) >= 0, lateStart = lates.indexOf(addDays(d, -1)) >= 0;
+      var backToWork = d === hol.to;
+      var play = function (s, e, id, title, sub) { return B(s, e, id, title, { play: true, sub: sub }); };
+      var hEngine = function (s, e) { return B(s, e, 'engine', eng.c || eng.name !== 'Engine lane' ? 'Engine lane · ' + eng.name : 'Engine lane', { cat: 'engine', sub: engSub, detail: engDetail, link: courseLink(eng.c) }); };
+      var hDesign = function (s, e) {
+        return des ? B(s, e, 'design', 'Design lane · ' + des.name, { cat: 'design', sub: courseSub(des), detail: designDetail, link: courseLink(des) })
+          : B(s, e, 'design', ixTitle, { cat: 'ixdf', sub: ixSub, detail: ixDetail, link: courseLink(ix) });
+      };
+      var move = function (s, e) { return w === 0 || w === 6 ? B(s, e, 'workout', 'Workout', { cat: 'health' }) : B(s, e, 'run', 'Run', { cat: 'health' }); };
+      blocks = lateStart ? [
+        B('10:30', '11:00', 'wake', 'Slow start, breakfast'),
+        move('11:00', '11:30'),
+        B('11:30', '12:00', 'breakfast', 'Shower'),
+        hEngine('12:00', '13:30'),
+        B('13:30', '14:30', 'lunch', 'Lunch', { fixed: true })
+      ] : [
+        B('08:00', '08:15', 'wake', 'Wake up'),
+        move('08:15', '08:45'),
+        B('08:45', '09:15', 'breakfast', 'Shower, breakfast')
+      ].concat(ch.type === 'none' ? [hEngine('09:15', '10:45'), buffer('10:45', '11:05', 'break1'), hDesign('11:05', '12:35')]
+        : [chinese('09:15', '10:50'), buffer('10:50', '11:05', 'break1'), hEngine('11:05', '12:35')],
+        [B('12:35', '13:30', 'lunch', 'Lunch', { fixed: true })]);
+      if (w === 5) {
+        blocks.push(play(lateStart ? '14:30' : '13:30', '18:00', 'play1', 'Play', 'Study is done for the day'),
+          B('18:00', '18:30', 'dinner', 'Dinner'),
+          B('18:30', '21:30', 'gamenight', 'Game night with friends', { fixed: true, play: true }));
+      } else {
+        if (!lateStart) blocks.push(play('13:30', '15:30', 'play1', 'Play', 'Morning study done: any game you like'));
+        if (w === 1 || w === 3) blocks.push(B('15:30', '17:00', 'gigcrawler', 'Gigcrawler', { cat: 'gigcrawler', detail: 'Design work for the team.' }));
+        else if (w === 2) blocks.push(hDesign('15:30', '17:00'));
+        else if (w === 4) blocks.push(B('15:30', '17:00', 'evening', 'IxDF', { cat: 'ixdf', sub: ixSub, detail: ixDetail, link: courseLink(ix) }));
+        else if (w === 6) blocks.push(B('15:30', '17:00', 'designsession', 'Design session', { cat: 'design', sub: "Course exercises + this week's Design Lab note", detail: 'Write the Design Lab note about a game you played this week.' + behind(des), link: courseLink(des || ix) }));
+        else blocks.push(B('15:30', '16:00', 'review', 'Weekly review', { cat: 'review', detail: 'Log the lectures done in each lane and look at the week ahead.' }),
+          B('16:00', '17:00', 'dbgahw', 'DBGA homework, if there is any', { cat: 'dbga', opt: true, sub: 'Otherwise start playing early' }));
+        if (late) {
+          reading = Object.assign(B('17:00', '17:30', 'reading', 'Reading', { cat: 'reading', sub: 'Early today, so tonight is free', min: true, detail: 'On a rough day, 10 pages count.' }));
+          blocks.push(reading, play('17:30', '19:00', 'play2', 'Play', 'Then get ready to go out'),
+            B('19:00', '23:59', 'party', hol.lateLabel || 'Night out', { endLabel: '', fixed: true, play: true, sub: 'No bedtime tonight. Tomorrow starts at 10:30' }));
+        } else {
+          blocks.push(play('17:00', '19:00', 'play2', 'Play', 'Second session, or go out'),
+            B('19:00', '19:45', 'dinner', 'Dinner'),
+            play('19:45', '21:30', 'play3', 'Play or free evening', w === 2 ? 'WoW D&D campaign here if it is on' : 'Games, a film or friends'));
+        }
+      }
+      if (!late) {
+        if (backToWork) reading.sub = 'Alarm back to the normal time for tomorrow';
+        blocks.push(reading, sleep);
+      }
+    } else if (w >= 1 && w <= 5) {
       var engine = function (s, e) { return B(s, e, 'engine', eng.c || eng.name !== 'Engine lane' ? 'Engine lane · ' + eng.name : 'Engine lane', { cat: 'engine', sub: engSub, detail: engDetail, link: courseLink(eng.c) }); };
       // Mon–Thu: Chinese gets the room it needs (about 07:30, earlier means more engine time), then the full 90-minute engine lane.
       // Friday has no Chinese, so it carries the week's long design-lane (or IxDF) block instead.
@@ -564,7 +617,7 @@ var DR = (function () {
         for (var j = i + 1; j < blocks.length && !blocks[j].fixed; j++) {
           var x = blocks[j];
           x.s += shift;
-          if (x.tick) break;
+          if (x.tick || x.play) break;
           x.e += shift;
         }
       } else if (shift > 0) {
@@ -572,6 +625,7 @@ var DR = (function () {
         for (var k = i + 1; k < blocks.length && !blocks[k].fixed; k++) {
           var y = blocks[k], dur = y.e - y.s;
           if (y.s >= cursor) break;
+          if (y.play && y.e - cursor >= 30) { y.s = cursor; break; } // play time gives way before the next block moves
           y.s = cursor; y.e = Math.min(cursor + dur, limit);
           if (y.e <= y.s) { y.e = y.s; y.squeezed = true; }
           cursor = y.e;
@@ -1280,7 +1334,7 @@ var DRSync = (function () {
 
           <section class="panel" aria-label="Day plan">
             <div class="daysum">
-              <div class="daysum-stats"><${Ring} ratio=${st.ratio} size=${40}/><div><b class="num">${st.done}/${st.tickable}</b> <span class="empty">blocks</span><div class="eyebrow">${{ regular: 'Regular weekday', friday: 'Friday', class: 'DBGA class day', saturday: 'Saturday', sunday: 'Sunday' }[plan.kind]}</div></div></div>
+              <div class="daysum-stats"><${Ring} ratio=${st.ratio} size=${40}/><div><b class="num">${st.done}/${st.tickable}</b> <span class="empty">blocks</span><div class="eyebrow">${{ regular: 'Regular weekday', friday: 'Friday', class: 'DBGA class day', saturday: 'Saturday', sunday: 'Sunday', holiday: 'Holiday' }[plan.kind]}</div></div></div>
               <span style="display:flex;gap:6px;flex-wrap:wrap">
               <button class="chipbtn" aria-pressed=${plan.sick ? 'true' : 'false'} onClick=${function () {
                 lastAction.current = Date.now();
@@ -1294,10 +1348,10 @@ var DRSync = (function () {
                 var done = ticked.indexOf(b.id) >= 0, isCur = curB === b, isNext = nextB === b;
                 var cat = CAT[b.cat];
                 var more = !!(b.detail || b.link || adjustable(b)), oid = sel + ':' + b.id, open = more && openId === oid;
-                var body = html`<span class="blk-title">${isCur && html`<span class="chip chip-now">Now</span>`}${isNext && html`<span class="chip chip-next">Next</span>`}<span>${b.title}</span>${badDay && b.tick && (b.min || b.lane) && html`<span class="chip chip-min">Minimum</span>`}${b.opt && html`<span class="chip chip-opt">Optional</span>`}${more && CHEV}</span>
+                var body = html`<span class="blk-title">${isCur && html`<span class="chip chip-now">Now</span>`}${isNext && html`<span class="chip chip-next">Next</span>`}<span>${b.title}</span>${badDay && b.tick && (b.min || b.lane) && html`<span class="chip chip-min">Minimum</span>`}${b.play && html`<span class="chip chip-play">Play</span>`}${b.opt && html`<span class="chip chip-opt">Optional</span>`}${more && CHEV}</span>
                     ${b.squeezed ? html`<span class="blk-sub">No time left here today. Catch up after work if you need to.</span>` : b.sub && html`<span class="blk-sub">${b.sub}</span>`}
                     ${b.tick && html`<span class="blk-meta"><span class="dot" style=${'--cat:' + (cat ? cat[1] : 'var(--muted)')}></span>${cat ? cat[0] : ''} · <span class="num">+${b.xp} XP</span></span>`}`;
-                return html`<li key=${b.id} class=${'blk' + (b.tick ? '' : ' muted') + (isCur ? ' is-now' : '') + (done ? ' done' : '') + (dimFor(b) ? ' dim' : '') + (b.off ? ' off' : '')}>
+                return html`<li key=${b.id} class=${'blk' + (b.play ? ' play' : b.tick ? '' : ' muted') + (isCur ? ' is-now' : '') + (done ? ' done' : '') + (dimFor(b) ? ' dim' : '') + (b.off ? ' off' : '')}>
                   <div class="blk-time num"><span>${b.start}</span>${b.end && html`<span class="end">${b.end}</span>`}</div>
                   <div style="min-width:0">
                     ${more ? html`<button class="blk-main" aria-expanded=${open ? 'true' : 'false'} aria-controls=${'det-' + b.id} onClick=${function () { setOpenId(open ? null : oid); }}>${body}</button>` : body}
@@ -1314,7 +1368,7 @@ var DRSync = (function () {
           <section class="panel" aria-label="Chinese today">
             <div class="panel-head"><h2>Chinese today</h2>${plan.chinese.override && html`<button class="linkbtn" onClick=${function () { saveDay(sel, { chineseOverride: false }); }}>Back to schedule</button>`}</div>
             ${plan.chinese.type === 'revision' ? html`<p class="empty" style="margin:0">Revision week. From Mon 19 Oct: Udemy on Mon and Wed, HSK 2 books on Tue and Thu.</p>`
-              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">${cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'No Chinese today. The engine lane starts at 05:55 instead.' : 'No Chinese on Fridays. The engine lane starts at 05:55 instead.'}</p>`
+              : plan.chinese.type === 'none' ? html`<p class="empty" style="margin:0">${cfg.chineseWeek && sel >= cfg.chineseWeek.from ? 'No Chinese today. The engine lane starts at ' + ((plan.blocks.find(function (b) { return b.id === 'engine'; }) || {}).start || '05:55') + ' instead.' : 'No Chinese on Fridays. The engine lane starts at 05:55 instead.'}</p>`
               : plan.chinese.type === 'pause' ? html`<p class="empty" style="margin:0">Chinese is paused until ${dm(L.addDays(cfg.chinesePause.to, 1))}. The Chinese slot goes to the Udemy design course; the regular schedule is back then.</p>`
               : plan.chinese.type === 'review' ? html`<p class="empty" style="margin:0">Weekend review: go back over this week's new words and grammar.</p>`
               : plan.chinese.type === 'prep' ? html`<p class="empty" style="margin:0">${cfg.chineseExam.label} prep until ${dm(cfg.chineseExam.date)}. The Udemy course and the HSK 2 books are paused and pick up again after the exam.</p>`
